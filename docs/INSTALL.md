@@ -25,7 +25,7 @@ You need a free GitHub account: <https://github.com/signup>.
 3. **Turn on GitHub Pages**
    - In the repository, open **Settings → Pages**.
    - Under *Build and deployment*, set *Source* to **Deploy from a branch**, *Branch* to **main**, and the folder to **/ (root)**. Click **Save**.
-   - Wait 1–2 minutes. Your app address is **`https://YOUR-USER-NAME.github.io/paper-reader/`**.
+   - Wait 1–2 minutes. Your app address is **`https://angelcliff.github.io/paper-reader/`**.
 
 > ⚠️ **Keep this address forever.** Each device stores your library under the app's address. If you rename the repository, change your user name or move the app elsewhere, the app at the new address starts with an **empty library**. If you must move it, first make a backup (see step 5), then import the backup and your book files at the new address.
 
