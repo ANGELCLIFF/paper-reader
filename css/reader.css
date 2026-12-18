@@ -1,0 +1,329 @@
+/* Paper Reader: the reading view (#reader). Owned by the reader module (js/reader/*).
+ * Look: warm e-paper, near-black serif, justified + hyphenated, indented paragraphs.
+ * Low CPU: no transitions at rest, no blur/filters, one tiny static texture image. */
+
+/* ── Reader themes (independent of the app theme) ── */
+#reader {
+  --r-bg: #E6E3DC; --r-ink: #1D1C1A; --r-ink2: #5F5B54;
+  --r-bar: #DCD8CF; --r-line: #C9C4B9;
+  --r-font: 'Literata', Georgia, serif;
+  --r-size: 19px; --r-lh: 1.5;
+  --r-sink: 120px;      /* chapter-opening drop (≈18% of the page), set from JS */
+  --r-page-h: 600px;    /* column height, set from JS: images never exceed one page */
+  --r-clip-l: 22px; --r-clip-t: 36px; --r-clip-w: 300px; --r-clip-h: 600px;   /* page geometry, set from JS */
+  background: var(--r-bg); color: var(--r-ink);
+  overflow: hidden; user-select: none; -webkit-user-select: none;
+}
+#reader[data-theme="white"] { --r-bg: #FBFAF7; --r-ink: #141414; --r-ink2: #5E5E5E; --r-bar: #F0EEE9; --r-line: #DAD7D0; }
+#reader[data-theme="sepia"] { --r-bg: #F3EAD3; --r-ink: #4B3A2A; --r-ink2: #7A6650; --r-bar: #E9DDC0; --r-line: #D8C8A6; }
+#reader[data-theme="night"] { --r-bg: #1F1D1A; --r-ink: #CFC8BC; --r-ink2: #8E877C; --r-bar: #2A2824; --r-line: #3B3833; color-scheme: dark; }
+#reader[data-theme="black"] { --r-bg: #000; --r-ink: #B5B5B5; --r-ink2: #777; --r-bar: #111; --r-line: #262626; color-scheme: dark; }
+#reader[data-theme="custom"] {
+  --r-ink2: color-mix(in srgb, var(--r-ink) 62%, var(--r-bg));
+  --r-bar: color-mix(in srgb, var(--r-ink) 7%, var(--r-bg));
+  --r-line: color-mix(in srgb, var(--r-ink) 22%, var(--r-bg));
+}
+
+/* ── Page ── */
+.r-page { position: absolute; inset: 0; background: var(--r-bg); }
+/* Paper texture: one 64px grayscale noise tile (≈3% opacity baked in). Painted once, never animated. */
+#reader[data-texture="on"] .r-page { background-image: url("data:image/png;base64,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"); }
+#reader[data-theme="black"] .r-page { background-image: none; }
+.r-area {
+  position: absolute;
+  top: env(safe-area-inset-top, 0px); bottom: env(safe-area-inset-bottom, 0px);
+  left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px);
+}
+
+/* Paged mode: #clip (fixed size, overflow hidden) > #content (CSS columns, moved with translateX). */
+.r-clip {
+  position: absolute; left: var(--r-clip-l); top: var(--r-clip-t);
+  width: var(--r-clip-w); height: var(--r-clip-h);
+  overflow: hidden; contain: strict;
+}
+.r-content {
+  height: 100%;
+  column-fill: auto;
+  font-family: var(--r-font); font-size: var(--r-size); line-height: var(--r-lh);
+  color: var(--r-ink);
+  widows: 2; orphans: 2;
+  font-kerning: normal; font-variant-ligatures: common-ligatures;
+  text-rendering: optimizeLegibility;
+  overflow-wrap: break-word;
+  user-select: text; -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+/* No will-change at rest: paginator.js sets it only while a 'slide' turn runs (tools/cpu-check.md). */
+#reader[data-mode="paged"] .r-page { touch-action: pan-y pinch-zoom; }
+#reader[data-justify="on"] .r-content { text-align: justify; }
+#reader[data-hyph="on"] .r-content { hyphens: auto; -webkit-hyphens: auto; hyphenate-limit-chars: 6 3 2; }
+#reader[data-turn="slide"] .r-content.r-anim { transition: transform 180ms cubic-bezier(.2, .7, .3, 1); }
+
+/* Scroll mode: one long column, max ~36em, the clip scrolls vertically. */
+#reader[data-mode="scroll"] .r-clip { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; }
+#reader[data-mode="scroll"] .r-content { height: auto; column-width: auto !important; column-gap: normal !important; max-width: 36em; margin: 0 auto; padding-bottom: 2em; }
+.r-scroll-nav { display: none; }
+#reader[data-mode="scroll"] .r-scroll-nav { display: flex; justify-content: center; padding: 1.2em 0 2.4em; }
+.r-scroll-nav button {
+  font: 15px/1.2 var(--ui); color: var(--r-ink); background: transparent;
+  border: 1px solid var(--r-line); border-radius: 999px; padding: 0 20px; max-width: 90%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ── Book typography (chapter HTML from the converter) ── */
+.r-content > * { margin-top: 0; }
+.r-content p { margin: 0; text-indent: 1.4em; }
+.r-content :is(h1, h2, h3, h4, hr, figure, blockquote, ul, ol, pre, table, aside) + p,
+.r-content > p:first-child,
+.r-content p:is(.center, .attrib, .small) + p,
+.r-content blockquote p:first-child,
+.r-content li p, .r-content aside p { text-indent: 0; }
+#reader[data-para="spaced"] .r-content p { text-indent: 0; margin-bottom: .8em; }
+.r-content p.center { text-align: center; text-indent: 0; }
+.r-content p.attrib { text-align: right; text-indent: 0; font-style: italic; color: var(--r-ink2); margin: .3em 0 .9em; }
+.r-content p.small { font-size: .86em; }
+.r-content :is(h1, h2, h3, h4) {
+  break-after: avoid; break-inside: avoid;
+  text-align: center; hyphens: manual; -webkit-hyphens: manual; text-indent: 0;
+  line-height: 1.25; font-weight: 400; margin: 1.6em 0 .9em;
+  text-wrap: balance;
+}
+.r-content h1 { font-size: 1.55em; letter-spacing: .01em; }
+.r-content h2 { font-size: 1.32em; }
+.r-content h3 { font-size: 1.1em; font-weight: 700; margin: 1.3em 0 .6em; }
+.r-content h4 { font-size: 1em; font-style: italic; margin: 1.2em 0 .5em; }
+/* Chapter opening: drop the first heading down the page, like a printed book. */
+.r-content[data-open="1"] > :is(h1, h2, h3, h4):first-child { margin-top: var(--r-sink); }
+.r-content[data-open="1"] > :is(h1, h2, h3, h4):first-child + :is(h1, h2, h3, h4) { margin-top: .2em; }
+.r-content[data-open="1"] > :is(h1, h2, h3, h4):first-child::after {
+  content: ''; display: block; width: 2.2em; height: 1px; margin: .9em auto 0; background: var(--r-ink2); opacity: .55;
+}
+.r-content hr { border: 0; margin: 1em 0; text-align: center; height: auto; break-after: avoid; }
+.r-content hr::after { content: '\2042'; color: var(--r-ink2); font-size: .95em; }
+.r-content blockquote { margin: .8em 1.2em; font-size: .96em; }
+.r-content ul, .r-content ol { margin: .5em 0 .7em; padding-left: 1.5em; text-align: left; }
+.r-content li { margin: .15em 0; }
+.r-content li.task { list-style: '\2610  '; }
+.r-content pre { white-space: pre-wrap; font: .82em/1.45 ui-monospace, Menlo, Consolas, monospace; margin: .8em 0; text-align: left; hyphens: none; break-inside: avoid; }
+.r-content code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .88em; }
+.r-content table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .85em; margin: .8em 0; break-inside: avoid; text-align: left; }
+.r-content :is(td, th) { border: 1px solid var(--r-line); padding: .25em .5em; vertical-align: top; }
+.r-content :is(img, figure, table, pre) { break-inside: avoid; max-width: 100%; }
+.r-content img { display: block; height: auto; max-height: var(--r-page-h); object-fit: contain; margin: 0 auto; }
+/* A figure never exceeds one page: the picture shrinks so that its caption (however long) fits
+ * on the same page, instead of the caption spilling onto the next one. */
+.r-content figure {
+  margin: .8em 0; text-align: center; text-indent: 0;
+  display: flex; flex-direction: column; align-items: center; max-height: calc(var(--r-page-h) - 1.6em);
+}
+.r-content figure img { flex: 0 1 auto; min-height: 3em; max-height: none; }
+.r-content figure figcaption { flex: none; }
+.r-content figure.pending { display: none; }
+.r-content figcaption { font-size: .82em; font-style: italic; color: var(--r-ink2); margin-top: .4em; text-align: center; }
+.r-content sup, .r-content sub { line-height: 0; font-size: .7em; }
+.r-content a { color: inherit; text-decoration: underline; text-decoration-color: var(--r-line); text-underline-offset: .15em; }
+.r-content sup a { text-decoration: none; padding: 0 .15em; color: var(--r-ink2); font-weight: 700; }
+.r-content aside.note {
+  font-size: .8em; line-height: 1.4; color: var(--r-ink2); text-align: left;
+  margin: .7em 0 .9em; padding-top: .35em; border-top: 1px solid var(--r-line);
+}
+.r-content aside.note + aside.note { border-top: 0; margin-top: -.5em; }
+.r-content span.label { font-weight: 700; }
+.r-content small { font-size: .85em; }
+.r-content ::selection { background: color-mix(in srgb, var(--r-ink) 22%, transparent); }
+
+/* ── Running header & footer (in the top/bottom margins, aligned to the text column) ── */
+.r-head, .r-foot {
+  position: absolute; left: var(--r-text-l, var(--r-clip-l)); width: var(--r-text-w, var(--r-clip-w));
+  contain: strict;
+  display: flex; align-items: center; gap: 12px;
+  font: 11px/1.2 var(--r-font); color: var(--r-ink2);
+  font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
+.r-head { top: 0; height: var(--r-clip-t); padding-top: 4px; }
+.r-foot { top: calc(var(--r-clip-t) + var(--r-clip-h)); bottom: 0; padding-bottom: 4px; }
+.r-head > span, .r-foot > span { overflow: hidden; text-overflow: ellipsis; }
+.r-h-title { flex: 0 1 auto; text-transform: uppercase; letter-spacing: .12em; font-size: 10px; }
+.r-h-ch { flex: 1 1 auto; font-style: italic; text-align: center; }
+.r-h-title:empty + .r-h-ch { text-align: left; }
+.r-h-right, .r-f-pos { margin-left: auto; flex: 0 0 auto; }
+.r-h-right { display: flex; gap: 10px; }
+.r-f-ch { flex: 0 1 auto; font-style: italic; }
+.r-spine { display: none; }
+#reader[data-cols="2"] .r-spine {
+  display: block; position: absolute; top: var(--r-clip-t); height: var(--r-clip-h);
+  left: calc(var(--r-clip-l) + var(--r-clip-w) / 2); width: 1px;
+  background: linear-gradient(transparent, var(--r-line) 15%, var(--r-line) 85%, transparent); opacity: .6;
+}
+#reader[data-mode="scroll"] .r-spine { display: none; }
+
+/* ── Slots for the extras module ── */
+.r-dogear { position: absolute; top: 0; right: 0; width: 48px; height: 48px; pointer-events: none; z-index: 3; }
+.r-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.r-dogear > *, .r-overlay > * { pointer-events: auto; }
+.r-flash { position: absolute; inset: 0; background: var(--r-ink); z-index: 5; pointer-events: none; }
+
+/* ── Menu bars (centre tap) ── */
+.r-bar {
+  position: absolute; left: 0; right: 0; z-index: 10;
+  background: var(--r-bar); color: var(--r-ink);
+  font-family: var(--ui); font-size: 15px;
+}
+.r-bar button { color: inherit; }
+.r-bar button.icon:hover { background: color-mix(in srgb, var(--r-ink) 8%, transparent); }
+.r-top {
+  top: 0; padding-top: env(safe-area-inset-top, 0px);
+  border-bottom: 1px solid var(--r-line);
+}
+.r-top-row { display: flex; align-items: center; gap: 2px; padding: 4px 6px; min-height: 52px; }
+.r-top-title { flex: 1 1 auto; display: grid; padding: 0 6px; line-height: 1.25; }
+.r-top-title b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-top-title small { color: var(--r-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.r-toolbar { display: contents; }
+.r-aa { font: 600 17px/1 var(--r-font); }
+.r-bottom {
+  bottom: 0; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--r-line);
+}
+.r-bottom-row { display: flex; align-items: center; gap: 6px; }
+.r-scrub-wrap { position: relative; flex: 1 1 auto; height: 44px; display: grid; align-items: center; }
+.r-ticks { position: absolute; left: 10px; right: 10px; top: 50%; height: 10px; margin-top: -5px; pointer-events: none; }
+.r-ticks i { position: absolute; top: 0; width: 1px; height: 10px; background: var(--r-ink2); opacity: .45; }
+.r-scrub { width: 100%; margin: 0; min-height: 44px; padding: 0; border: 0; background: transparent; accent-color: var(--r-ink); cursor: pointer; }
+.r-bottom-info { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--r-ink2); padding: 0 4px 2px; font-variant-numeric: tabular-nums; }
+.r-bottom-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-bottom-info span:last-child { flex: 0 0 auto; }
+
+/* "Back to p. 12" chip after a jump */
+.r-chip {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 9;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 40px);
+  display: flex; align-items: center; gap: 2px; padding: 0 4px 0 14px;
+  background: var(--r-ink); color: var(--r-bg); border-radius: 999px;
+  font: 14px/1 var(--ui);
+}
+.r-chip button { background: transparent; border: 0; color: inherit; min-height: 40px; padding: 0 8px; }
+.r-chip .r-chip-go { padding-left: 0; }
+#reader.r-menu-open .r-chip { bottom: calc(env(safe-area-inset-bottom, 0px) + 128px); }
+
+.r-loading { position: absolute; inset: 0; display: grid; place-items: center; font: 15px var(--ui); color: var(--r-ink2); z-index: 1; }
+
+/* Tap-zone preview (shown briefly when the preset changes) */
+.r-zones { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
+.r-zones div {
+  position: absolute; display: grid; place-items: center;
+  font: 600 14px var(--ui); color: var(--r-ink); border: 1px dashed var(--r-ink2);
+}
+.r-zones .z-prev { background: color-mix(in srgb, #9CC3E6 60%, var(--r-bg)); }
+.r-zones .z-next { background: color-mix(in srgb, #A9D18E 60%, var(--r-bg)); }
+.r-zones .z-menu { background: color-mix(in srgb, #F2D46B 65%, var(--r-bg)); }
+.r-zones { opacity: .85; }
+
+/* ── Sheets owned by the reader (settings, contents, footnote). They live in #ui-layer. ── */
+.sheet-wrap.r-live { background: transparent; }
+.sheet-wrap.r-live .sheet { max-height: 62dvh; border: 1px solid var(--line); box-shadow: 0 -2px 14px rgb(0 0 0 / .12); }
+@media (min-width: 768px) { .sheet-wrap.side.r-live .sheet { max-height: none; box-shadow: none; } }
+.r-sheet h3 { margin: 0 0 4px; font-size: 18px; }
+.r-sheet section { padding: 12px 0; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+.r-sheet section:first-of-type { border-top: 0; }
+.r-sheet .r-sec-t { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.r-row { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.r-row > .r-lbl { flex: 1 1 auto; }
+.r-row > .r-val { min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
+/* Segmented control: a grid whose 1px gaps show the line colour, so dividers stay seamless.
+ * One row of equal cells; lists of 5+ options split into two even rows on narrow screens
+ * (--n and --half are set per control in panels.js), so there is never an empty cell. */
+.r-seg {
+  display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 1px;
+  min-width: min(100%, 15em);
+  background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
+}
+.r-seg button {
+  min-width: 0; min-height: 40px; padding: 0 8px; border: 0; border-radius: 0;
+  background: var(--bg-3); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.r-seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+@media (max-width: 560px) { .r-seg[data-many] { grid-template-columns: repeat(var(--half), minmax(0, 1fr)); } }
+.r-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.r-swatch {
+  width: 46px; height: 46px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid var(--line);
+  display: grid; place-items: center; font: 600 16px var(--r-font, Georgia);
+}
+.r-swatch[aria-pressed="true"] { outline: 3px solid var(--accent); outline-offset: 2px; }
+.r-swatch-label { font-size: 11px; text-align: center; color: var(--ink-2); margin-top: 3px; }
+.r-swatch-col { display: grid; justify-items: center; }
+.r-custom { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.r-custom label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+.r-custom input[type="color"] { width: 44px; padding: 2px; }
+.r-fonts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.r-fonts button { text-align: left; font-size: 17px; padding: 6px 12px; line-height: 1.2; }
+.r-fonts button small { display: block; font: 12px var(--ui); color: var(--ink-2); }
+.r-fonts button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.r-sheet input[type="range"] { flex: 1 1 auto; accent-color: var(--accent); min-height: 40px; padding: 0; border: 0; background: transparent; }
+.r-step { min-width: 44px; padding: 0; font-size: 18px; }
+/* Switch rows: the whole row is the label, so a tap anywhere on it toggles (≥44px tall).
+ * The switch itself is a 44px-tall input with the 28px track drawn inside it (::before). */
+.r-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; cursor: pointer; }
+.r-switch input {
+  appearance: none; -webkit-appearance: none; flex: 0 0 auto;
+  width: 46px; height: 44px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; position: relative; cursor: pointer;
+}
+.r-switch input::before { content: ''; position: absolute; left: 0; right: 0; top: 8px; height: 28px; border-radius: 14px; background: var(--line); }
+.r-switch input::after { content: ''; position: absolute; top: 11px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--bg-3); box-shadow: 0 1px 2px rgb(0 0 0 / .3); }
+.r-switch input:checked::before { background: var(--accent); }
+.r-switch input:checked::after { left: 21px; }
+.r-switch input:focus-visible { outline: 0; }
+.r-switch input:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 2px; }
+.r-switch:hover input::before { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); }
+.r-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
+.r-scope { background: var(--bg-2); border-radius: var(--radius); padding: 4px 12px; }
+.r-scope small { display: block; color: var(--ink-2); font-size: 13px; }
+.r-preview {
+  border-radius: var(--radius); border: 1px solid var(--line); padding: 14px 18px;
+  font-family: var(--r-font); font-size: var(--r-size); line-height: var(--r-lh);
+  background: var(--r-bg); color: var(--r-ink); max-height: 9.5em; overflow: hidden;
+}
+.r-preview p { margin: 0; text-indent: 1.4em; }
+.r-preview p:first-child { text-indent: 0; }
+.r-preview[data-justify="on"] { text-align: justify; }
+.r-preview[data-hyph="on"] { hyphens: auto; -webkit-hyphens: auto; }
+.r-preview[data-para="spaced"] p { text-indent: 0; margin-bottom: .8em; }
+.r-sheet-foot { display: flex; justify-content: space-between; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+.r-toc-head { display: grid; gap: 2px; padding-bottom: 10px; }
+.r-toc-head small { color: var(--ink-2); }
+.r-toc { list-style: none; margin: 0; padding: 0; }
+.r-toc li button {
+  width: 100%; text-align: left; border: 0; border-radius: 8px; background: transparent;
+  display: flex; gap: 10px; align-items: baseline; padding: 8px 10px; min-height: 44px; line-height: 1.3;
+}
+.r-toc li button span { flex: 1 1 auto; }
+.r-toc li button small { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.r-toc li[data-level="2"] button { padding-left: 26px; font-size: 15px; }
+.r-toc li[data-level="3"] button { padding-left: 42px; font-size: 14px; color: var(--ink-2); }
+.r-toc li.cur button { background: var(--bg-2); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+
+.r-note-body { font: 17px/1.5 var(--serif); max-height: 45dvh; overflow: auto; }
+.r-note-body p { margin: 0 0 .5em; }
+.r-note-body aside { margin: 0; }
+.r-note-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+/* ── Toasts while reading (#toasts is the shared stack in #ui-layer, styled in base.css) ──
+ * At the bottom they covered the "Back to" chip, the footer and the selection toolbar. In the reader
+ * they sit at the top instead, just under the running header (--r-toast-top is set by reader.js),
+ * compact and kept clear of the dog-ear corner. The homepage keeps its bottom toasts. */
+html.reading #toasts { top: var(--r-toast-top, 44px); bottom: auto; gap: 6px; }
+html.reading #toasts .toast {
+  max-width: min(calc(100vw - 112px), 520px); min-height: 40px; padding: 4px 4px 4px 14px; gap: 10px;
+  font: 14px/1.3 var(--ui);
+  background: var(--r-toast-bg, var(--ink)); color: var(--r-toast-ink, var(--bg));
+}
+html.reading #toasts .toast button { position: relative; min-height: 32px; padding: 0 12px; font-size: 14px; }
+html.reading #toasts .toast button::after { content: ''; position: absolute; inset: -6px -4px; }   /* 44px tap target */
+/* Menu bars open: below the top bar. */
+html.reading:has(#reader.r-menu-open) #toasts { top: calc(env(safe-area-inset-top, 0px) + 70px); }
+/* A selection toolbar / highlight card is open (it sits next to the text): use the top margin band. */
+html.reading:has(#reader .x-tb) #toasts { top: calc(env(safe-area-inset-top, 0px) + 2px); }
+
+@media (prefers-reduced-motion: reduce) { .r-content.r-anim { transition: none !important; } }

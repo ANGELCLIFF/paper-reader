@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Paper Reader</title>
+<meta name="description" content="A personal offline e-reader that turns EPUB, PDF, TXT, Markdown, Word and HTML files into clean, paper-style books.">
+<meta name="theme-color" content="#E6E3DC">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/home.css">
+<link rel="stylesheet" href="css/reader.css">
+<link rel="stylesheet" href="css/extras.css">
+</head>
+<body>
+<!-- Homepage (owned by the homepage module: js/home/*) -->
+<div id="home" class="view"></div>
+
+<!-- Reader (owned by the reader module: js/reader/*) -->
+<div id="reader" class="view" hidden></div>
+
+<noscript><p style="padding:24px">Paper Reader needs JavaScript.</p></noscript>
+
+<!-- Shared foundation -->
+<script src="js/contract.js"></script>
+<script src="js/store.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/router.js"></script>
+<!-- Converter (main-thread API; heavy work runs in js/worker.js) -->
+<script src="js/convert/client.js"></script>
+<!-- Reader -->
+<script src="js/reader/paginator.js"></script>
+<script src="js/reader/reader.js"></script>
+<script src="js/reader/input.js"></script>
+<script src="js/reader/panels.js"></script>
+<!-- Extras -->
+<script src="js/extras/annotations.js"></script>
+<script src="js/extras/selection.js"></script>
+<script src="js/extras/search.js"></script>
+<script src="js/extras/stats.js"></script>
+<!-- Homepage -->
+<script src="js/home/shell.js"></script>
+<script src="js/home/library.js"></script>
+<script src="js/home/views.js"></script>
+<script src="js/home/import.js"></script>
+<script src="js/home/backup.js"></script>
+<!-- Offline / install -->
+<script src="js/pwa.js"></script>
+<!-- Boot -->
+<script src="js/app.js"></script>
+</body>
+</html>

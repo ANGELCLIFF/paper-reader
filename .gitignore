@@ -1,0 +1,12 @@
+node_modules/
+.DS_Store
+.claude/
+# Private: never publish books or the planning notes (they name your books)
+*.pdf
+*.epub
+*.mobi
+*.azw3
+*.fb2
+*.docx
+PLAN.md
+docs/BRIEF.md
