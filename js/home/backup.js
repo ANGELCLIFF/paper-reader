@@ -309,7 +309,7 @@
   /* ── Settings rows ────────────────────────────────────────────────────── */
   function settingsRows() {
     const due = S.books.length ? H.backupDue() : null;
-    const input = h('input', { type: 'file', hidden: true, 'aria-hidden': 'true' });
+    const input = h('input', { type: 'file', accept: H.fileAccept('.json'), hidden: true, 'aria-hidden': 'true' });
     input.addEventListener('change', () => { const f = input.files[0]; input.value = ''; if (f) importBackup(f); });
     const rows = [
       H.setRow('Last backup', 'A backup holds your notes, bookmarks, reading positions, shelves and settings, not the books themselves. ' +

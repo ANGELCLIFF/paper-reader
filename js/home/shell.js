@@ -11,6 +11,14 @@
   'use strict';
   const PR = window.PR, U = PR.util, h = U.h;
   const H = (PR.home = PR.home || {});
+
+  /** File-picker filter. Android Chrome treats a picker with no filter as "photos, video and audio too":
+   *  it asks for camera + microphone and offers Camera/Camcorder/Sound recorder. Listing the generic
+   *  type application/octet-stream avoids that and still lets every file be picked (nothing greyed out).
+   *  Other systems keep no filter. */
+  H.fileAccept = (exts) => /Android/i.test(navigator.userAgent) ? exts + ',application/octet-stream' : null;
+  const BOOK_EXTS = '.epub,.pdf,.txt,.md,.markdown,.docx,.html,.htm,.xhtml,.fb2';
+  H.BOOK_ACCEPT = H.fileAccept(BOOK_EXTS);
   H.views = H.views || {};
 
   /* ── Shared state ─────────────────────────────────────────────────────── */
@@ -396,7 +404,7 @@
     els.drop = h('div.h-drop', { hidden: true, 'aria-hidden': 'true' },
       h('div.h-drop-box', null, H.icon('drop'), h('strong', { text: 'Drop to import' }),
         h('span', { text: 'EPUB · PDF · TXT · Markdown · Word · HTML · FB2' })));
-    els.file = h('input', { type: 'file', multiple: true, hidden: true, 'aria-hidden': 'true' });
+    els.file = h('input', { type: 'file', multiple: true, accept: H.BOOK_ACCEPT, hidden: true, 'aria-hidden': 'true' });
     els.file.addEventListener('change', () => { const f = [...els.file.files]; els.file.value = ''; if (f.length) H.importFiles(f); });
     root.append(els.app, els.tabs, els.selbar, els.drop, els.file);
 

@@ -1040,11 +1040,11 @@
     PR.bus.emit('library:changed', {});
     return true;
   }
-  /** "I have the file": pick a file and import it into this entry. No accept filter (Android greys out .epub). */
+  /** "I have the file": pick a file and import it into this entry. See H.fileAccept for the Android filter. */
   let wishFile = null;
   function pickFor(id) {
     if (!wishFile) {
-      wishFile = h('input', { type: 'file', hidden: true, 'aria-hidden': 'true' });
+      wishFile = h('input', { type: 'file', accept: H.BOOK_ACCEPT, hidden: true, 'aria-hidden': 'true' });
       wishFile.addEventListener('change', () => {
         const f = [...wishFile.files]; wishFile.value = '';
         if (f.length && wishFile.dataset.id) H.importFiles(f.slice(0, 1), { wishId: wishFile.dataset.id });
