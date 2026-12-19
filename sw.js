@@ -17,7 +17,7 @@
 'use strict';
 
 /* BUILD:VERSION-START */
-const VERSION = '1baaf24a4bf9';
+const VERSION = '175eacb11dca';
 /* BUILD:VERSION-END */
 
 /* BUILD:PRECACHE-START */

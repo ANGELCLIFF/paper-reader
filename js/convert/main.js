@@ -36,6 +36,7 @@
       if (/META-INF\/container\.xml|\.opf/.test(s)) return 'epub';
       if (ext === 'epub' || ext === 'docx') return ext;
       if (/\.fb2/.test(s)) return 'fb2';                               // .fb2.zip
+      if (/\.(x?html?|md|markdown)/i.test(s) || ['zip', 'htmlz'].includes(ext)) return 'pagezip';   // a web page + its pictures
       return null;
     }
     if (ascii(head, 60, 68) === 'BOOKMOBI' || ext === 'mobi' || ext === 'azw3' || ext === 'azw') return 'mobi';
@@ -71,7 +72,7 @@
     // hash first (the buffer may be handed to pdf.js, which can detach it)
     onProgress(0.01, 'Checking file');
     const hash = await sha256(bytes);
-    const o = { fileName, onProgress };
+    const o = { fileName, onProgress, resources: opts.resources || null, basePath: opts.basePath || '' };
     let r;
     switch (format) {
       case 'pdf': PRC.need('pdf'); r = await PRC.pdfToBook(bytes.slice(), o); break;
@@ -79,13 +80,26 @@
       case 'docx': PRC.need('zip'); PRC.need('mammoth'); r = await PRC.docxToBook(buf, o); break;
       case 'md': PRC.need('marked'); r = await PRC.mdToBook(bytes, o); break;
       case 'html': r = await PRC.htmlToBook(bytes, o); break;
+      case 'pagezip': PRC.need('zip'); r = await PRC.pageZipToBook(buf, o); break;
       case 'fb2': if (bytes[0] === 0x50) PRC.need('zip'); r = await PRC.fb2ToBook(buf, o); break;
       default: r = await PRC.txtToBook(bytes, o);
     }
     if (!r.chapters.length || !r.chapters.some((c) => c.chars > 0 || /<img/.test(c.html))) PRC.fail('empty', 'No readable text was found in this file.');
+    // a page imported with its picture files: keep page + pictures together as the "original" (.zip),
+    // so Re-convert later still has the pictures
+    let packed = null;
+    if ((format === 'html' || format === 'md') && opts.resources && opts.resources.length && r.images && r.images.length) {
+      PRC.need('zip');
+      const z = new JSZip();
+      const base = opts.basePath ? opts.basePath.replace(/\/+$/, '') + '/' : '';
+      z.file(base + String(fileName).split('/').pop(), bytes);
+      for (const res of opts.resources) z.file(res.path, res.bytes);
+      packed = await z.generateAsync({ type: 'blob', compression: 'STORE', mimeType: 'application/zip' });
+    }
     onProgress(1, 'Done');
     return {
-      hash, format,
+      packed,
+      hash, format: r.format || format,
       meta: { title: r.meta.title, author: r.meta.author || '', lang: r.meta.lang || 'en', titleSource: r.meta.titleSource || 'filename' },
       toc: r.toc, chapters: r.chapters.map((c) => ({ title: c.title, html: c.html, chars: c.chars, cont: !!c.cont })),
       images: r.images || [], coverKey: r.coverKey || null, thumb: r.thumb || null,

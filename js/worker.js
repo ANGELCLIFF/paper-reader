@@ -1,6 +1,6 @@
 /* Paper Reader: conversion worker. One worker per import; the page terminates it when done.
  *
- * Message in:   { buf: ArrayBuffer (transferred), name: file name }
+ * Message in:   { buf: ArrayBuffer (transferred), name: file name, resources?: [{ path, bytes, type }], basePath? }
  * Messages out: { type: 'progress', frac, text }
  *               { type: 'done', book }                 book = ConvertedBook (js/contract.js)
  *               { type: 'error', code, message }
@@ -33,7 +33,7 @@ PRC.need = function (name) {
 };
 
 self.onmessage = async (e) => {
-  const { buf, name } = e.data || {};
+  const { buf, name, resources, basePath } = e.data || {};
   let last = 0;
   const onProgress = (frac, text) => {
     const now = Date.now();
@@ -42,7 +42,7 @@ self.onmessage = async (e) => {
     self.postMessage({ type: 'progress', frac: Math.max(0, Math.min(1, frac)), text: text || '' });
   };
   try {
-    const book = await PRC.convertBuffer(buf, name, { onProgress });
+    const book = await PRC.convertBuffer(buf, name, { onProgress, resources, basePath });
     delete book.debug;
     self.postMessage({ type: 'done', book });
   } catch (err) {

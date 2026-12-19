@@ -46,6 +46,131 @@
   }
   function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
 
+  /* ── A web page in a .zip (page + its pictures; also .htmlz) ── */
+  PRC.pageZipToBook = async function (buf, opts) {
+    let zip;
+    try { zip = await JSZip.loadAsync(buf); } catch (e) { PRC.fail('corrupt', 'This zip file could not be opened.'); }
+    const files = Object.values(zip.files).filter((f) => !f.dir && !/(^|\/)(__MACOSX|\.)/.test(f.name));
+    const depth = (n) => n.split('/').length;
+    const pages = files.filter((f) => /\.(x?html?|md|markdown)$/i.test(f.name));
+    if (!pages.length) PRC.fail('unsupported', 'This zip file has no web page (.html) or Markdown file in it. Paper Reader opens a zip that holds a page and its pictures.');
+    const isIdx = (f) => /(^|\/)index\.x?html?$/i.test(f.name);
+    const size = (f) => (f._data && f._data.uncompressedSize) || 0;
+    pages.sort((a, b) => (isIdx(b) - isIdx(a)) || (depth(a.name) - depth(b.name)) || (size(b) - size(a)));
+    // without an index page, the biggest page wins (a chapter, not a tiny nav file)
+    const page = pages.some(isIdx) ? pages[0] : pages.slice().sort((a, b) => size(b) - size(a))[0];
+    opts.onProgress && opts.onProgress(0.2, 'Unpacking pictures');
+    const resources = [];
+    for (const f of files) {
+      const ext = f.name.split('.').pop().toLowerCase();
+      if (IMG_EXT[ext]) resources.push({ path: f.name, bytes: await f.async('uint8array'), type: IMG_EXT[ext] });
+    }
+    const bytes = await page.async('uint8array');
+    const o = Object.assign({}, opts, { resources, basePath: page.name.split('/').slice(0, -1).join('/') });
+    const md = /\.(md|markdown)$/i.test(page.name);
+    if (md) PRC.need('marked');
+    const r = md ? await PRC.mdToBook(bytes, o) : await PRC.htmlToBook(bytes, o);
+    r.format = md ? 'md' : 'html';
+    return r;
+  };
+
+  /* ── Pictures of HTML / Markdown pages ──
+   * A page's pictures can come from:
+   *   1. data: URIs inside the file itself;
+   *   2. companion files: picked together with the page, a dropped folder, or a .zip (opts.resources:
+   *      [{ path, bytes, type }], paths relative to opts.basePath, the page's own folder);
+   *   3. web addresses (http/https), downloaded during import when online and the site allows it.
+   * Lazy-loaded pictures (data-src, srcset with a placeholder src) are resolved first. */
+  const IMG_EXT = { jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
+    svg: 'image/svg+xml', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', tif: 'image/tiff', tiff: 'image/tiff' };
+  PRC.IMG_EXT = IMG_EXT;
+  const normPath = (p) => {
+    const out = [];
+    for (const seg of String(p).replace(/\\/g, '/').split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') out.pop(); else out.push(seg);
+    }
+    return out.join('/').toLowerCase();
+  };
+  const baseName = (p) => normPath(p).split('/').pop();
+  function firstSrcset(v) { const m = String(v || '').trim().split(/,\s+/)[0]; return m ? m.trim().split(/\s+/)[0] : ''; }
+  const placeholder = (src) => !src || (/^data:image\/(gif|svg\+xml|png)/i.test(src) && src.length < 600) || /(^|\/)(blank|spacer|pixel|placeholder|lazy)[^/]*\.(gif|png|svg)$/i.test(src);
+
+  async function pageImages(tree, opts = {}) {
+    // lazy-loading markup: the real address is in data-src / data-original / srcset
+    for (const im of PRC.findAll(tree, (x) => x.t === 'img')) {
+      const a = im.a;
+      const lazy = a['data-src'] || a['data-original'] || a['data-lazy-src'] || a['data-url'] || firstSrcset(a['data-srcset']) || firstSrcset(a['data-lazy-srcset']);
+      if (placeholder(a.src)) { const alt = lazy || firstSrcset(a.srcset); if (alt) a.src = alt; }
+    }
+    // companion files: by full relative path, then by file name
+    const byPath = new Map(), byName = new Map();
+    for (const r of opts.resources || []) {
+      const p = normPath(r.path), n = baseName(r.path);
+      byPath.set(p, r);
+      byName.set(n, byName.has(n) && byName.get(n) !== r ? null : r);   // ambiguous names: path only
+    }
+    const base = normPath(opts.basePath || '');
+    const local = (src) => {
+      let s = String(src).split(/[?#]/)[0];
+      try { s = decodeURIComponent(s); } catch (_) {}
+      s = s.replace(/^file:\/\/[^/]*/i, '');
+      const rel = normPath((base ? base + '/' : '') + s);
+      return byPath.get(rel) || byPath.get(normPath(s)) || byName.get(baseName(s)) || null;
+    };
+    // web pictures: fetch the ones no companion file covers (best effort; offline or blocked = skipped)
+    const remote = new Map();
+    const urls = [...new Set(PRC.findAll(tree, (x) => x.t === 'img' || x.t === 'image')
+      .map((x) => x.a.src || x.a['xlink:href'] || x.a.href || '')
+      .map((u) => (/^\/\//.test(u) ? 'https:' + u : u))
+      .filter((u) => /^https?:\/\//i.test(u) && !local(u)))].slice(0, 150);
+    if (urls.length && opts.fetchRemote !== false && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      if (opts.onProgress) opts.onProgress(0.35, 'Downloading pictures');
+      let i = 0;
+      const one = async () => {
+        while (i < urls.length) {
+          const u = urls[i++];
+          const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const t = setTimeout(() => ctl && ctl.abort(), 10000);
+          try {
+            const res = await fetch(u, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl && ctl.signal });
+            const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+            if (res.ok && /^image\//.test(type)) {
+              const blob = await res.blob();
+              if (blob.size && blob.size < 15e6) remote.set(u, blob);
+            }
+          } catch (_) { /* offline, blocked by the site (CORS) or too slow: keep the alt text */ }
+          clearTimeout(t);
+        }
+      };
+      await Promise.all([one(), one(), one(), one()]);
+    }
+    const images = new Map(); const keyOf = new Map(); let n = 0;
+    const add = (id, blob) => { if (keyOf.has(id)) return keyOf.get(id); const key = 'i' + (++n); images.set(key, { blob }); keyOf.set(id, key); return key; };
+    const img = (src) => {
+      if (!src) return null;
+      const m = /^data:(image\/[\w+.-]+)(;base64)?,(.*)$/is.exec(src);
+      if (m) {
+        try {
+          let bytes;
+          if (m[2]) { const bin = atob(m[3].replace(/\s+/g, '')); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
+          else bytes = new TextEncoder().encode(decodeURIComponent(m[3]));
+          return add(src, new Blob([bytes], { type: m[1] }));
+        } catch (e) { return null; }
+      }
+      const u = /^\/\//.test(src) ? 'https:' + src : src;
+      if (remote.has(u)) return add(u, remote.get(u));
+      const r = local(src);
+      if (r) {
+        const ext = baseName(r.path).split('.').pop();
+        const type = /^image\//.test(r.type || '') ? r.type : (IMG_EXT[ext] || 'image/jpeg');
+        return add('f:' + normPath(r.path), new Blob([r.bytes], { type }));
+      }
+      return null;
+    };
+    return { images, img };
+  }
+
   /** data:image/...;base64 URIs (single-file HTML, Markdown) become image blobs. */
   function dataImages() {
     const images = new Map(); let n = 0;
@@ -86,7 +211,7 @@
     const meta = PRC.pickMeta(fm.title || (h1.length === 1 ? PRC.nodeText(h1[0]) : ''), fm.author || fm.authors || '', opts.fileName);
     if (!fm.title && h1.length === 1) meta.titleSource = 'content';
     meta.lang = fm.lang || fm.language || '';
-    const di = dataImages();
+    const di = await pageImages(tree, opts);
     return treeToBook(tree, { meta, img: di.img, images: di.images });
   };
 
@@ -104,7 +229,7 @@
     const metaTitle = tree.metas['dc.title'] || tree.metas['og:title'] || tree.title;
     const meta = PRC.pickMeta(metaTitle, tree.metas.author || tree.metas['dc.creator'] || '', opts.fileName);
     meta.lang = tree.lang || tree.metas['dc.language'] || '';
-    const di = dataImages();
+    const di = await pageImages(body, opts);
     return treeToBook(body, { meta, css: tree.css.length ? PRC.parseCSS(tree.css.join('\n')) : null, img: di.img, images: di.images });
   };
   function prune(node, drop) {

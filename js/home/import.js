@@ -24,14 +24,36 @@
     return s < 60 ? s.toFixed(1) + ' s' : Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s';
   }
 
+  const IMG_EXTS = ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'svg', 'avif', 'bmp', 'ico', 'tif', 'tiff'];
+  const BOOK_FILE = /\.(epub|pdf|txt|docx|fb2|zip|htmlz)$/i;
+
   /* ── Public API ───────────────────────────────────────────────────────── */
   H.importFiles = function (files, opts) {
-    const list = Array.from(files || []).filter((f) => f && typeof f.arrayBuffer === 'function');
+    let list = Array.from(files || []).filter((f) => f && typeof f.arrayBuffer === 'function');
     if (!list.length) return;
     const wishId = (opts && opts.wishId) || null;   // "I have the file" on a Wishlist entry
+    // A web page picked or dropped together with its pictures (or a whole saved-page folder):
+    // the pictures go along with the page instead of being imported as books.
+    const pathOf = (f) => f.relPath || f.webkitRelativePath || f.name || '';
+    const ext = (f) => (String(f.name || '').toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
+    const isPage = (f) => ['html', 'htm', 'xhtml', 'xht', 'shtml', 'md', 'markdown'].includes(ext(f));
+    const isPic = (f) => IMG_EXTS.includes(ext(f));
+    const pages = list.filter(isPage);
+    let resources = null;
+    if (pages.length) {
+      resources = list.filter(isPic).map((f) => ({ path: pathOf(f), file: f }));
+      // a dropped folder: keep the books and pages, skip its scripts, styles and other web-page parts
+      const fromFolder = list.some((f) => /\//.test(pathOf(f)));
+      list = list.filter((f) => !isPic(f) && (!fromFolder || isPage(f) || BOOK_FILE.test(f.name || '')));
+    } else if (list.length && list.every(isPic)) {
+      PR.ui.toast('Pictures are added together with their web page: pick the .html file and its pictures at the same time.');
+      return;
+    }
     for (const f of list) {
       if (!f.size) { PR.ui.toast('“' + f.name + '” is empty'); continue; }
-      queue.push({ qid: U.uid(), file: f, name: f.name || 'Untitled', size: f.size, mode: 'new', wishId, state: 'queued', frac: 0, text: '' });
+      const res = isPage(f) && resources && resources.length ? resources : null;
+      const dir = pathOf(f).split('/').slice(0, -1).join('/');
+      queue.push({ qid: U.uid(), file: f, name: f.name || 'Untitled', size: f.size, mode: 'new', wishId, resources: res, basePath: dir, state: 'queued', frac: 0, text: '' });
     }
     if (wishId) PR.bus.emit('library:changed', {});   // the entry page shows "Importing…"
     pump();
@@ -88,7 +110,11 @@
       }
       // 2. Convert in the worker.
       set('converting', 0, 'Starting…');
-      const conv = await PR.convert.convertFile(it.file, { onProgress: (f, t) => { it.frac = f || 0; it.text = t || ''; update(it, true); } });
+      const conv = await PR.convert.convertFile(it.file, { resources: it.resources, basePath: it.basePath, onProgress: (f, t) => { it.frac = f || 0; it.text = t || ''; update(it, true); } });
+      // page + pictures: keep them together (.zip) as the original, so Re-convert keeps the pictures
+      if (conv && conv.packed) { it.orig = new File([conv.packed], (it.file.name || 'page').replace(/\.[^.]+$/, '') + '.zip', { type: 'application/zip' }); }
+      if (conv) delete conv.packed;
+      it.resources = null;
       if (!conv || !conv.chapters || !conv.chapters.length) throw Object.assign(new Error('No readable text was found in this file.'), { code: 'empty' });
       // 3a. Imported from a Wishlist entry ("I have the file"): that entry becomes this book.
       if (it.wishId) {
@@ -123,14 +149,14 @@
     it.state = 'saving'; it.frac = 1; update(it);
     const keep = PR.settings.app().keepOriginals;
     if (it.mode === 'replace' || it.mode === 'reconvert') {
-      await replaceContent(it.targetId, conv, it.file, it.mode === 'replace' ? keep : null);
+      await replaceContent(it.targetId, conv, it.orig || it.file, it.mode === 'replace' ? keep : null);
       it.bookId = it.targetId;
     } else {
       const book = buildBook(conv, it.file, keep);
       if (it.mode === 'force') book.hash = conv.hash + '~' + U.uid().slice(-6);   // the hash index is unique
       if (H.backup && H.backup.applyPending) await H.backup.applyPending(book, true);
       if (extra) for (const [k, v] of Object.entries(extra)) if (v !== undefined) book[k] = v;
-      await PR.store.saveConverted(book, conv, keep ? it.file : null);
+      await PR.store.saveConverted(book, conv, keep ? (it.orig || it.file) : null);
       if (H.backup && H.backup.applyPending) await H.backup.applyPending(book, false);
       it.bookId = book.id;
     }
@@ -229,7 +255,7 @@
     });
     if (w.note) book.note = w.note;
     // saveConverted puts the record with the entry's id, so the entry (wish, priority, status 'wishlist') is replaced.
-    await PR.store.saveConverted(book, conv, keep ? it.file : null);
+    await PR.store.saveConverted(book, conv, keep ? (it.orig || it.file) : null);
     if (H.backup && H.backup.applyPending) await H.backup.applyPending(book, false);
     it.bookId = book.id; it.title = book.title; it.fromWish = true; it.notified = true;
     it.warnings = conv.warnings || [];

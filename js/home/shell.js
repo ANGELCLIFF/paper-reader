@@ -17,7 +17,7 @@
    *  type application/octet-stream avoids that and still lets every file be picked (nothing greyed out).
    *  Other systems keep no filter. */
   H.fileAccept = (exts) => /Android/i.test(navigator.userAgent) ? exts + ',application/octet-stream' : null;
-  const BOOK_EXTS = '.epub,.pdf,.txt,.md,.markdown,.docx,.html,.htm,.xhtml,.fb2';
+  const BOOK_EXTS = '.epub,.pdf,.txt,.md,.markdown,.docx,.html,.htm,.xhtml,.fb2,.zip,.htmlz,.jpg,.jpeg,.png,.gif,.webp,.svg';
   H.BOOK_ACCEPT = H.fileAccept(BOOK_EXTS);
   H.views = H.views || {};
 
@@ -791,9 +791,30 @@
     addEventListener('drop', (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault(); dragDepth = 0; els.drop.hidden = true;
-      const files = [...e.dataTransfer.files];
-      if (files.length) H.importFiles(files);
+      // folders (a saved web page with its "_files" folder, or a folder of books) are read recursively
+      const entries = [...(e.dataTransfer.items || [])].map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
+      const plain = [...e.dataTransfer.files];
+      if (!entries.some((en) => en && en.isDirectory)) { if (plain.length) H.importFiles(plain); return; }
+      readEntries(entries.filter(Boolean)).then((files) => { if (files.length) H.importFiles(files); });
     });
+  }
+
+  /** Files from dropped folders, each with .relPath ("Page_files/pic.jpg"). At most 2000 files. */
+  async function readEntries(entries) {
+    const out = [];
+    const fileOf = (en) => new Promise((res) => en.file((f) => { try { f.relPath = en.fullPath.replace(/^\//, ''); } catch (_) {} res(f); }, () => res(null)));
+    const list = (dir) => new Promise((res) => {
+      const r = dir.createReader(), all = [];
+      const more = () => r.readEntries((b) => { if (!b.length) res(all); else { all.push(...b); more(); } }, () => res(all));
+      more();
+    });
+    const walk = async (en) => {
+      if (out.length >= 2000 || /^\./.test(en.name)) return;
+      if (en.isFile) { const f = await fileOf(en); if (f) out.push(f); }
+      else if (en.isDirectory) for (const c of await list(en)) await walk(c);
+    };
+    for (const en of entries) await walk(en);
+    return out;
   }
 
   H.pickFiles = () => els.file.click();

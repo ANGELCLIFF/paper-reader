@@ -1,7 +1,10 @@
 /* Paper Reader: converter API on the page (PR.convert). The work itself runs in js/worker.js.
  *
  *   PR.convert.sniff(file) → Promise<'pdf'|'epub'|'txt'|'md'|'docx'|'html'|'fb2'|null>
- *   PR.convert.convertFile(file, { onProgress(frac, text), signal }) → Promise<ConvertedBook>   (js/contract.js)
+ *   PR.convert.convertFile(file, { onProgress(frac, text), signal, resources, basePath }) → Promise<ConvertedBook>   (js/contract.js)
+ *      resources: picture files that belong to an HTML/Markdown page, [{ path, file }] (path relative to the
+ *      picked folder, or just the file name); basePath: the page's own folder within those paths.
+ *      The result may carry .packed: a .zip Blob of page + pictures, to keep as the original file.
  *      Errors are Error objects with .code: 'unsupported' | 'drm' | 'corrupt' | 'empty' (+ 'aborted' if signal fires)
  *      and a friendly .message that can be shown as is.
  *
@@ -57,6 +60,11 @@
     onProgress(0, 'Opening file');
     let buf;
     try { buf = await file.arrayBuffer(); } catch (e) { throw err('corrupt', 'This file could not be read from your device.'); }
+    // companion files of a web page (its pictures): [{ path, file }] → [{ path, bytes, type }]
+    const resources = [];
+    for (const r of opts.resources || []) {
+      try { resources.push({ path: r.path, bytes: new Uint8Array(await r.file.arrayBuffer()), type: r.file.type || '' }); } catch (_) {}
+    }
     return new Promise((resolve, reject) => {
       let worker;
       try { worker = new Worker(WORKER_URL); } catch (e) { reject(err('corrupt', 'The converter could not start: ' + e.message)); return; }
@@ -79,7 +87,7 @@
         } else if (d.type === 'error') finish(reject, err(d.code || 'corrupt', d.message || 'This file could not be converted.'));
       };
       worker.onerror = (e) => { e.preventDefault && e.preventDefault(); finish(reject, err('corrupt', 'The converter stopped unexpectedly' + (e.message ? ': ' + e.message : '.'))); };
-      worker.postMessage({ buf, name: file.name || 'book' }, [buf]);
+      worker.postMessage({ buf, name: file.name || 'book', resources, basePath: opts.basePath || '' }, [buf, ...resources.map((r) => r.bytes.buffer)]);
     });
   }
 
